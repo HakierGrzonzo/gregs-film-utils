@@ -32,6 +32,12 @@ def white(width: int, height: int) -> Image.Image:
     return Image.new("RGB", (width, height), "white")
 
 
+def test_turning_the_scan_keeps_all_of_it():
+    image = ImageWithMask(Image.new("RGB", (2144, 1440), "white"))
+    assert image.image.size == (1440, 2144)
+    assert image.data.min() == 255  # no part was cut off and filled black
+
+
 def test_geometry_uses_median_spacing_and_half_width():
     scans = [
         make_scan(white(400, 1000), [0, 200, 400]),
@@ -116,4 +122,6 @@ def test_encode_video_reports_ffmpeg_error(monkeypatch, tmp_path: Path):
 @pytest.mark.skipif(not RAW_SCANS, reason="no raw scans available")
 def test_real_scan_finds_frames():
     scan = analyse_scan(RAW_SCANS[0])
-    assert len(scan.frame_tops) >= 3
+    # The scans hold 8 whole frames per side; rotating without expanding
+    # the canvas used to cut the ends off and leave only 5.
+    assert len(scan.frame_tops) >= 7

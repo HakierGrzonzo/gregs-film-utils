@@ -10,7 +10,7 @@ class ImageWithMask:
             image = source
         else:
             image = Image.open(source)
-        self.image = image.rotate(90)
+        self.image = image.rotate(90, expand=True)
         self.trim_mask = self.image.convert("L").point(lambda p: 255 if p > 5 else 0)
         self.data = numpy.asarray(self.trim_mask)
 
