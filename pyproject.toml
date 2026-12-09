@@ -9,11 +9,13 @@ license = "AGPL"
 license-files = [
   "LICENSE.md"
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.14,<3.16"
 dependencies = [
     "pillow (>=12.3.0,<13.0.0)",
     "numpy (>=2.5.3,<3.0.0)",
     "deskew (>=1.6.1,<2.0.0)",
+    "pyside6 (>=6.12.1,<7.0.0)",
+    "opencv-python-headless (>=5.1.0.95,<6.0.0.0)",
 ]
 
 [project.scripts]
