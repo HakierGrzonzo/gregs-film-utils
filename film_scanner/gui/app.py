@@ -25,22 +25,24 @@ def main() -> None:
     args, qt_args = parser.parse_known_args()
     basicConfig(level=30 - 10 * args.verbose)
 
+    folder = args.reel
+    if folder is not None:
+        folder = folder.expanduser().resolve()
+        problem = new_reel_problem(folder)
+        if problem:
+            parser.error(problem)
+
     app = QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("Film Scanner")
     app.setOrganizationName("film-scanner")
     app.setDesktopFileName("film-scanner")
 
-    folder = args.reel
     if folder is None:
         dialog = StartDialog()
         if not dialog.exec() or dialog.folder is None:
             return
         folder = dialog.folder
     else:
-        folder = folder.expanduser().resolve()
-        problem = new_reel_problem(folder)
-        if problem:
-            parser.error(problem)
         remember_reel(folder)
 
     project = Project(folder)

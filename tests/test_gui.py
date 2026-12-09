@@ -150,3 +150,73 @@ def test_full_reel_warns_instead_of_capturing(qapp, window, monkeypatch):
     window.capture()
     assert shown == ["Reel is full"]
     assert window.project.scan_paths() == []
+
+
+def test_signals_from_replaced_camera_are_ignored(qapp, window, monkeypatch):
+    from film_scanner.gui import main_window
+
+    monkeypatch.setattr(main_window.QMessageBox, "warning", lambda *a: None)
+    old = window.camera
+    old.frame_ready.disconnect()  # stop live frames racing the check below
+    window.device_chosen(0)  # replaces the camera
+    new = window.camera
+    assert new is not old
+
+    old.failed.emit("old scanner unplugged")
+    qapp.processEvents()
+    assert window.camera is new
+    assert window.live.capture_button.isEnabled()
+
+
+def test_picking_a_scanner_clears_no_scanner_message(qapp, tmp_path, monkeypatch):
+    from film_scanner.gui import main_window
+
+    monkeypatch.setattr(main_window, "list_devices", list)
+    window = main_window.MainWindow(Project(tmp_path / "reel"))
+    assert "No scanner found" in window.live.view.placeholder
+
+    window.fake_camera = Path(__file__).parent / "data-not-needed"
+    monkeypatch.setattr(main_window, "FakeSource", lambda folder: StubSource())
+    window.device_box.addItem("fake", "fake")
+    window.device_chosen(0)
+    assert window.live.view.placeholder == "Waiting for the scanner…"
+    window.close()
+
+
+class StubSource:
+    name = "stub"
+
+    def read(self):
+        import time
+
+        time.sleep(0.01)
+
+    def advance(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_space_shortcut_does_not_auto_repeat(qapp, window):
+    from PySide6.QtGui import QShortcut
+
+    shortcuts = window.findChildren(QShortcut)
+    assert shortcuts and not any(s.autoRepeat() for s in shortcuts)
+
+
+@pytest.mark.parametrize("make", ["file", "non_empty"])
+def test_command_line_rejects_bad_reel_folder(tmp_path, monkeypatch, make):
+    from film_scanner.gui import app
+
+    target = tmp_path / "target"
+    if make == "file":
+        target.write_text("x")
+    else:
+        target.mkdir()
+        (target / "holiday.jpg").write_text("x")
+    monkeypatch.setattr("sys.argv", ["film-scanner-gui", str(target)])
+    with pytest.raises(SystemExit) as exit_info:
+        app.main()
+    assert exit_info.value.code == 2
+    assert not (target.parent / "target" / "scans").exists()

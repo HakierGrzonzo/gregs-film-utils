@@ -26,7 +26,11 @@ def new_reel_problem(folder: Path) -> str | None:
         return None
     if folder.exists() and not folder.is_dir():
         return f"{folder} is a file, not a folder."
-    if folder.is_dir() and any(folder.iterdir()):
+    try:
+        has_files = folder.is_dir() and any(folder.iterdir())
+    except OSError as error:
+        return f"Can't use {folder}: {error.strerror}"
+    if has_files:
         return (
             "Please pick an empty folder (you can create one in the folder "
             "picker) so the scans don't get mixed with other files."
