@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from film_scanner import project as project_module
 from film_scanner.project import Project
 
 
@@ -50,6 +51,32 @@ def test_export_without_scans_fails_clearly(tmp_path: Path):
         Project(tmp_path).export()
 
 
+def test_given_analysis_is_reused(tmp_path: Path, monkeypatch):
+    analyses = []
+    monkeypatch.setattr(
+        project_module, "analyse_scan", lambda path: analyses.append(path) or path
+    )
+    project = Project(tmp_path)
+    marker = object()
+    path = project.add_scan(blank(), analysed=marker)
+    assert project.analysed(path) is marker
+    assert analyses == []
+
+
+def test_undo_forgets_analysis_of_reused_name(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(project_module, "analyse_scan", lambda path: "fresh")
+    project = Project(tmp_path)
+    project.add_scan(blank(), analysed="old")
+    project.remove_last()
+    path = project.add_scan(blank())
+    assert project.analysed(path) == "fresh"
+
+
+def test_settings_write_leaves_no_temp_file(tmp_path: Path):
+    Project(tmp_path).save_settings()
+    assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["project.json"]
+
+
 RAW_SCANS = sorted((Path(__file__).parent.parent / "raw").glob("scan*.png"))
 
 
@@ -60,6 +87,7 @@ def test_export_real_scans(tmp_path: Path):
         with Image.open(path) as image:
             project.add_scan(image)
     calls = []
-    output = project.export(lambda done, total: calls.append((done, total)))
+    output = project.export(lambda *args: calls.append(args))
     assert output.stat().st_size > 0
-    assert calls[-1][0] == calls[-1][1]
+    assert calls[0] == ("Finding frames", 0, 2)
+    assert calls[-1] == ("Encoding video", 0, 0)

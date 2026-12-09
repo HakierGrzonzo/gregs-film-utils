@@ -139,7 +139,11 @@ class CameraWorker(QThread):
         super().__init__(parent)
         self.source = source
         self._latest: numpy.ndarray | None = None
-        self._lock = threading.Lock()
+        # Bumped on every capture; a frame read across a capture is dropped,
+        # so the next capture can't get a picture from before it.
+        self._generation = 0
+        self._advance_pending = False
+        self._cond = threading.Condition()
         self._running = True
 
     def run(self) -> None:
@@ -147,6 +151,11 @@ class CameraWorker(QThread):
         failures = 0
         try:
             while self._running:
+                with self._cond:
+                    if self._advance_pending:
+                        self._advance_pending = False
+                        self.source.advance()
+                    generation = self._generation
                 frame = self.source.read()
                 if frame is None:
                     failures += 1
@@ -159,33 +168,41 @@ class CameraWorker(QThread):
                     self.msleep(50)
                     continue
                 failures = 0
-                with self._lock:
+                with self._cond:
+                    if generation != self._generation:
+                        continue
                     self._latest = frame
+                    self._cond.notify_all()
                 now = time.monotonic()
                 if now - last_emit >= 1 / LIVE_VIEW_FPS:
                     last_emit = now
                     self.frame_ready.emit(to_qimage(frame, LIVE_VIEW_WIDTH))
         finally:
             self.source.close()
+            with self._cond:
+                self._running = False
+                self._cond.notify_all()
 
-    def capture(self, timeout_ms: int = 2000) -> Image.Image | None:
-        """Full-resolution copy of the newest frame, as a PIL image.
+    def capture(self, timeout_ms: int = 1000) -> Image.Image | None:
+        """The newest full-resolution frame, as a PIL image.
 
         Each frame is handed out at most once, so two quick captures never
         return the same picture; the second waits for a fresh frame.
         """
-        deadline = time.monotonic() + timeout_ms / 1000
-        while True:
-            with self._lock:
-                frame, self._latest = self._latest, None
-            if frame is not None:
-                break
-            if time.monotonic() > deadline or not self.isRunning():
+        with self._cond:
+            self._cond.wait_for(
+                lambda: self._latest is not None or not self._running,
+                timeout_ms / 1000,
+            )
+            frame, self._latest = self._latest, None
+            if frame is None:
                 return None
-            time.sleep(0.01)
-        self.source.advance()
+            self._generation += 1
+            self._advance_pending = True
         return Image.fromarray(frame)
 
     def stop(self) -> None:
-        self._running = False
+        with self._cond:
+            self._running = False
+            self._cond.notify_all()
         self.wait()

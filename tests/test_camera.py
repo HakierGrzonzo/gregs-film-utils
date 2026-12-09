@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 from PySide6.QtCore import QCoreApplication, Qt
 
+from film_scanner import camera
 from film_scanner.camera import CameraError, CameraWorker, FakeSource, to_qimage
 
 
@@ -77,3 +78,40 @@ def test_worker_reports_dead_camera(qapp):
     worker.start()
     assert worker.wait(5000)
     assert messages and "stopped sending" in messages[0]
+
+
+def test_capture_waits_for_next_frame(qapp):
+    class SlowSource(StubSource):
+        def read(self):
+            time.sleep(0.05)
+            return super().read()
+
+    frames = [numpy.full((2, 2, 3), v, dtype=numpy.uint8) for v in (1, 2, 3)]
+    source = SlowSource(frames)
+    worker = CameraWorker(source)
+    worker.start()
+    try:
+        values = [worker.capture().getpixel((0, 0))[0] for _ in range(2)]
+    finally:
+        worker.stop()
+    assert values[0] < values[1]
+    assert source.advanced >= 1
+
+
+def test_failed_open_releases_device(monkeypatch):
+    released = []
+
+    class ClosedCapture:
+        def __init__(self, *args):
+            pass
+
+        def isOpened(self):
+            return False
+
+        def release(self):
+            released.append(True)
+
+    monkeypatch.setattr(camera.cv2, "VideoCapture", ClosedCapture)
+    with pytest.raises(CameraError):
+        camera.V4L2Source("/dev/video99")
+    assert released

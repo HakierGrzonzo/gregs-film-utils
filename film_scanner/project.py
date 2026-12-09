@@ -25,7 +25,10 @@ from film_scanner.frame_extractor import (
     movie_frame_count,
 )
 
+Progress = Callable[[str, int, int], None]
+
 SETTINGS_FILE = "project.json"
+MAX_SCANS = 9999  # scans are named 0001.png ... 9999.png
 
 
 @dataclass
@@ -62,14 +65,20 @@ class Project:
 
     def save_settings(self) -> None:
         path = self.folder / SETTINGS_FILE
-        path.write_text(json.dumps(asdict(self.settings), indent=2))
+        temp = path.with_suffix(".json.tmp")
+        temp.write_text(json.dumps(asdict(self.settings), indent=2))
+        temp.replace(path)
 
     def scan_paths(self) -> list[Path]:
         return sorted(self.scans_dir.glob("[0-9][0-9][0-9][0-9].png"))
 
-    def add_scan(self, image: Image.Image, analysed: AnalysedScan | None = None):
+    def add_scan(
+        self, image: Image.Image, analysed: AnalysedScan | None = None
+    ) -> Path:
         paths = self.scan_paths()
         number = int(paths[-1].stem) + 1 if paths else 1
+        if number > MAX_SCANS:
+            raise ValueError(f"A reel can hold at most {MAX_SCANS} scans.")
         path = self.scans_dir / f"{number:04}.png"
         image.save(path)
         if analysed is not None:
@@ -101,17 +110,37 @@ class Project:
     def analysed_scans(self) -> list[AnalysedScan]:
         return [self.analysed(path) for path in self.scan_paths()]
 
-    def export(self, progress: Callable[[int, int], None] | None = None) -> Path:
-        """Write the video; progress(done, total) is called per frame."""
-        scans = self.analysed_scans()
-        if not scans:
+    def export(self, progress: Progress | None = None) -> Path:
+        """Write the video.
+
+        progress(stage, done, total) is called for each scan while the scans
+        are measured, then for each frame while the video is written, then
+        once with total 0 while ffmpeg encodes.
+        Not safe to run while scans are being added or removed.
+        """
+        report = progress or (lambda stage, done, total: None)
+        paths = self.scan_paths()
+        if not paths:
             raise ValueError("There are no scans to make a video from yet.")
+
+        scans = []
+        for done, path in enumerate(paths):
+            report("Finding frames", done, len(paths))
+            scans.append(self.analysed(path))
+
         total = movie_frame_count(scans)
         geom = frame_geometry(scans)
+
+        def frame_written(done: int) -> None:
+            if done < total:
+                report("Writing frames", done, total)
+            else:  # ffmpeg runs next and gives no progress: total 0 = busy
+                report("Encoding video", 0, 0)
+
         encode_video(
             iter_movie_frames(scans, geom),
             self.settings.framerate,
             self.output_path,
-            None if progress is None else lambda done: progress(done, total),
+            frame_written,
         )
         return self.output_path
