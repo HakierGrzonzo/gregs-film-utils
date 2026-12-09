@@ -1,6 +1,8 @@
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 
+import numpy
 import pytest
 from PIL import Image
 
@@ -13,7 +15,9 @@ from film_scanner.frame_extractor import (
     frame_geometry,
     iter_movie_frames,
     side_a_boxes,
+    side_a_frames,
     side_b_boxes,
+    side_b_frames,
 )
 from film_scanner.image_with_mask import ImageWithMask
 
@@ -50,18 +54,18 @@ def test_geometry_falls_back_to_nominal_height_for_single_frame():
     assert frame_geometry([make_scan(white(400, 1000), [10])]).height == naive_height
 
 
-def test_side_a_is_right_half_in_order_and_side_b_is_left_half_reversed():
+def test_side_a_is_right_half_reversed_and_side_b_is_left_half_in_order():
     scan = make_scan(white(400, 1000), [0, 200, 400])
     geom = FrameGeometry(200, 200)
     assert side_a_boxes(scan, geom) == [
-        (200, 0, 400, 200),
-        (200, 200, 400, 400),
         (200, 400, 400, 600),
+        (200, 200, 400, 400),
+        (200, 0, 400, 200),
     ]
     assert side_b_boxes(scan, geom) == [
-        (0, 400, 200, 600),
-        (0, 200, 200, 400),
         (0, 0, 200, 200),
+        (0, 200, 200, 400),
+        (0, 400, 200, 600),
     ]
 
 
@@ -87,16 +91,16 @@ def test_movie_plays_a_forwards_then_b_backwards():
     frames = list(iter_movie_frames([first, second], FrameGeometry(200, 200)))
 
     expected = [
-        label(0, "A", 0),
         label(0, "A", 1),
-        label(1, "A", 0),
-        label(1, "A", 1),
+        label(0, "A", 0),
         label(1, "A", 2),
-        label(1, "B", 2),
-        label(1, "B", 1),
+        label(1, "A", 1),
+        label(1, "A", 0),
         label(1, "B", 0),
-        label(0, "B", 1),
+        label(1, "B", 1),
+        label(1, "B", 2),
         label(0, "B", 0),
+        label(0, "B", 1),
     ]
     assert [frame.getpixel((100, 100)) for frame in frames] == expected
     # Side A keeps its orientation, side B is turned upside down.
@@ -124,3 +128,36 @@ def test_real_scan_finds_frames():
     scan = analyse_scan(RAW_SCANS[0])
     # The scans hold 8 whole frames per side.
     assert len(scan.frame_tops) >= 7
+
+
+def seam_votes(scans, geom, side_frames, forward: bool) -> tuple[int, int]:
+    """How many joins between consecutive scans look smoother in the current
+    within-scan order than with each scan's frames reversed."""
+
+    def small(frames):
+        return [
+            numpy.asarray(f.convert("L").resize((40, 60)), dtype=float) for f in frames
+        ]
+
+    def diff(x, y):
+        return numpy.abs(x - y).mean()
+
+    current = reversed_ = 0
+    for earlier, later in pairwise(small(side_frames(s, geom)) for s in scans):
+        first, second = (earlier, later) if forward else (later, earlier)
+        if diff(first[-1], second[0]) < diff(first[0], second[-1]):
+            current += 1
+        else:
+            reversed_ += 1
+    return current, reversed_
+
+
+@pytest.mark.skipif(len(RAW_SCANS) < 30, reason="needs a run of real scans")
+def test_frames_within_a_scan_join_up_with_the_next_scan():
+    # Single joins are noisy (cuts, pans); over 30 scans the order is clear.
+    scans = [analyse_scan(path) for path in RAW_SCANS[:30]]
+    geom = frame_geometry(scans)
+    a_current, a_reversed = seam_votes(scans, geom, side_a_frames, forward=True)
+    b_current, b_reversed = seam_votes(scans, geom, side_b_frames, forward=False)
+    assert a_current > a_reversed
+    assert b_current > b_reversed

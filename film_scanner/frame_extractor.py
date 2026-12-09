@@ -25,8 +25,12 @@ VIDEO_CROP_RIGHT = 160
 class AnalysedScan:
     """A single scan of the strip, deskewed and cropped, with detected frames.
 
-    After rotation, side A (played first, scans in order) is the right half of
-    the image and side B (the return pass, scans in reverse) is the left half.
+    The scan is turned a quarter anticlockwise for analysis, so frame_tops
+    run from the right end of the strip (as it lies in the scanner) to the
+    left. Side A, played first with scans in order, is the bottom row and runs
+    left to right; side B, the return pass with scans in reverse, is the top
+    row and runs right to left. Side A is the right half of the turned image,
+    side B the left half.
     """
 
     image: ImageWithMask
@@ -79,13 +83,13 @@ def frame_geometry(scans: Sequence[AnalysedScan]) -> FrameGeometry:
 def side_a_boxes(scan: AnalysedScan, geom: FrameGeometry):
     """Crop boxes (in the analysed image's coordinates) of side A, play order."""
     w, _h = scan.size
-    return [(w // 2, top, w, top + geom.height) for top in scan.frame_tops]
+    return [(w // 2, top, w, top + geom.height) for top in reversed(scan.frame_tops)]
 
 
 def side_b_boxes(scan: AnalysedScan, geom: FrameGeometry):
     """Crop boxes (in the analysed image's coordinates) of side B, play order."""
     w, _h = scan.size
-    return [(0, top, w // 2, top + geom.height) for top in reversed(scan.frame_tops)]
+    return [(0, top, w // 2, top + geom.height) for top in scan.frame_tops]
 
 
 def side_a_frames(scan: AnalysedScan, geom: FrameGeometry) -> Iterator[Image.Image]:

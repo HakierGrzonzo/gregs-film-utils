@@ -7,10 +7,11 @@ from film_scanner.frame_extractor import FrameExtractor
 how_the_film_should_look = """
 The raw files to be scanned should have this orientation:
 
-frame->frame->frame
-frame<-frame<-frame
+frame<-frame<-frame   (top row: played second, right to left)
+frame->frame->frame   (bottom row: played first, left to right)
 
-The top row will be scanned first.
+The bottom row of every file is played first, files in the order given;
+then the top row, files in reverse order.
 """.strip()
 
 
@@ -26,7 +27,7 @@ def main():
         type=Path,
         action="extend",
         nargs="+",
-        help="Path to file or files to extract the frames from, the files should contain the scans, with frames going left to right, then back from right to left",
+        help="Scans to extract the frames from, in the order they were taken along the strip",
     )
     parser.add_argument(
         "--framerate",
