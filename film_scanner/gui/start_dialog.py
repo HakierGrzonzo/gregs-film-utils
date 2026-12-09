@@ -18,6 +18,22 @@ RECENT_KEY = "recent_reels"
 MAX_RECENT = 8
 
 
+def new_reel_problem(folder: Path) -> str | None:
+    """Why folder can't hold a new reel, or None if it can.
+
+    An existing reel is fine (it is simply continued)."""
+    if (folder / SETTINGS_FILE).exists():
+        return None
+    if folder.exists() and not folder.is_dir():
+        return f"{folder} is a file, not a folder."
+    if folder.is_dir() and any(folder.iterdir()):
+        return (
+            "Please pick an empty folder (you can create one in the folder "
+            "picker) so the scans don't get mixed with other files."
+        )
+    return None
+
+
 def recent_reels() -> list[Path]:
     values = QSettings().value(RECENT_KEY, [], type=list) or []
     return [Path(v) for v in values if Path(v, SETTINGS_FILE).exists()]
@@ -74,13 +90,9 @@ class StartDialog(QDialog):
         if not folder:
             return
         path = Path(folder)
-        if any(path.iterdir()) and not (path / SETTINGS_FILE).exists():
-            QMessageBox.warning(
-                self,
-                "Folder is not empty",
-                "Please pick an empty folder (you can create one in the "
-                "folder picker) so the scans don't get mixed with other files.",
-            )
+        problem = new_reel_problem(path)
+        if problem:
+            QMessageBox.warning(self, "Folder is not empty", problem)
             return
         self.accept_folder(path)
 

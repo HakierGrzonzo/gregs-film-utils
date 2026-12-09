@@ -5,6 +5,7 @@ import pytest
 from PIL import Image
 
 from film_scanner.project import Project
+from tests.conftest import wait_for
 
 
 @pytest.fixture
@@ -31,24 +32,16 @@ def window(qapp, tmp_path: Path, fake_scans: Path):
     window.close()
 
 
-def wait_for(qapp, condition, timeout_ms=10000):
-    from PySide6.QtCore import QDeadlineTimer, QThread
-
-    deadline = QDeadlineTimer(timeout_ms)
-    while not condition():
-        assert not deadline.hasExpired(), "timed out"
-        qapp.processEvents()
-        QThread.msleep(10)
-
-
 def test_live_view_shows_camera_and_capture_saves_scan(qapp, window):
     wait_for(qapp, lambda: window.live.view._pixmap is not None)
     window.capture()
     assert [p.name for p in window.project.scan_paths()] == ["0001.png"]
-    assert "1 scans so far" in window.live.hint.text()
+    assert "1 scan so far" in window.live.hint.text()
 
 
-def test_start_dialog_rejects_non_reel_folder(qapp, tmp_path, monkeypatch):
+def test_start_dialog_rejects_non_reel_folder(
+    qapp, clean_settings, tmp_path, monkeypatch
+):
     from film_scanner.gui import start_dialog
 
     messages = []
@@ -64,3 +57,68 @@ def test_start_dialog_rejects_non_reel_folder(qapp, tmp_path, monkeypatch):
 
     dialog.new_reel()  # tmp_path is empty, so it's accepted as a new reel
     assert dialog.folder == tmp_path
+
+
+def test_new_reel_problem(tmp_path):
+    from film_scanner.gui.start_dialog import new_reel_problem
+
+    assert new_reel_problem(tmp_path / "not-yet") is None
+    assert new_reel_problem(tmp_path) is None
+    (tmp_path / "holiday.jpg").write_text("x")
+    assert "empty folder" in new_reel_problem(tmp_path)
+    assert "is a file" in new_reel_problem(tmp_path / "holiday.jpg")
+    (tmp_path / "project.json").write_text("{}")
+    assert new_reel_problem(tmp_path) is None
+
+
+def test_recent_reels_order_dedupe_and_limit(qapp, clean_settings, tmp_path):
+    from film_scanner.gui.start_dialog import MAX_RECENT, recent_reels, remember_reel
+
+    reels = []
+    for i in range(MAX_RECENT + 2):
+        Project(tmp_path / f"reel{i}").save_settings()
+        reels.append(tmp_path / f"reel{i}")
+        remember_reel(reels[-1])
+    remember_reel(reels[3])
+    recent = recent_reels()
+    assert recent[0] == reels[3]
+    assert len(recent) == MAX_RECENT and len(set(recent)) == MAX_RECENT
+
+    (reels[3] / "project.json").unlink()
+    assert reels[3] not in recent_reels()
+
+
+def test_no_scanner_disables_capture(qapp, tmp_path, monkeypatch):
+    from film_scanner.gui import main_window
+
+    monkeypatch.setattr(main_window, "list_devices", list)
+    window = main_window.MainWindow(Project(tmp_path))
+    assert not window.live.capture_button.isEnabled()
+    assert "No scanner found" in window.live.view.placeholder
+    window.close()
+
+
+def test_camera_failure_disables_capture(qapp, window, monkeypatch):
+    from film_scanner.gui import main_window
+
+    shown = []
+    monkeypatch.setattr(
+        main_window.QMessageBox, "warning", lambda *a: shown.append(a[2])
+    )
+    window.show_camera_error("unplugged")
+    assert window.camera is None
+    assert not window.live.capture_button.isEnabled()
+    assert shown == ["unplugged"]
+
+
+def test_full_reel_warns_instead_of_capturing(qapp, window, monkeypatch):
+    from film_scanner.gui import main_window
+
+    shown = []
+    monkeypatch.setattr(
+        main_window.QMessageBox, "warning", lambda *a: shown.append(a[1])
+    )
+    monkeypatch.setattr(window.project, "is_full", lambda: True)
+    window.capture()
+    assert shown == ["Reel is full"]
+    assert window.project.scan_paths() == []

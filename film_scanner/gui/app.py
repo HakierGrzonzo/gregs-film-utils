@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 from film_scanner.gui.main_window import MainWindow
-from film_scanner.gui.start_dialog import StartDialog, remember_reel
+from film_scanner.gui.start_dialog import StartDialog, new_reel_problem, remember_reel
 from film_scanner.project import Project
 
 
@@ -37,7 +37,11 @@ def main() -> None:
             return
         folder = dialog.folder
     else:
-        remember_reel(folder.resolve())
+        folder = folder.expanduser().resolve()
+        problem = new_reel_problem(folder)
+        if problem:
+            parser.error(problem)
+        remember_reel(folder)
 
     project = Project(folder)
     project.save_settings()

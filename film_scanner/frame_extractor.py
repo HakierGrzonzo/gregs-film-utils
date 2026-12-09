@@ -1,6 +1,6 @@
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from logging import getLogger
@@ -113,13 +113,10 @@ def encode_video(
     frames: Iterable[Image.Image],
     framerate: int,
     output_path: Path,
-    progress: Callable[[int], None] | None = None,
 ):
     with tempfile.TemporaryDirectory(prefix="film_scanner") as tempdir:
         for index, frame in enumerate(frames):
             frame.save(f"{tempdir}/frame_{index:05}.bmp")
-            if progress is not None:
-                progress(index + 1)
 
         result = subprocess.run(
             [

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -47,8 +47,9 @@ class LivePage(QWidget):
 
     def set_scan_count(self, count: int) -> None:
         if count:
+            scans = "1 scan" if count == 1 else f"{count} scans"
             self.hint.setText(
-                f"{count} scans so far. Move the film on to the next part "
+                f"{scans} so far. Move the film on to the next part "
                 "(keep a little overlap), then press <b>Capture</b>."
             )
 
@@ -86,12 +87,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(central)
 
-        QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.space_pressed)
+        space = QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.space_pressed)
+        space.setAutoRepeat(False)  # holding Space must not take several scans
 
         self.live.set_scan_count(len(project.scan_paths()))
         self.refresh_devices()
-
-    # Camera ----------------------------------------------------------
 
     def refresh_devices(self) -> None:
         self.stop_camera()
@@ -129,16 +129,28 @@ class MainWindow(QMainWindow):
         if device != "fake":
             self.project.settings.device = device
             self.project.save_settings()
+        self.live.view.placeholder = "Waiting for the scanner…"
         self.camera = CameraWorker(source, self)
-        self.camera.frame_ready.connect(self.live.view.set_image)
-        self.camera.failed.connect(self.show_camera_error)
+        self.camera.frame_ready.connect(self.show_live_frame)
+        self.camera.failed.connect(self.camera_failed)
         self.camera.start()
         self.live.capture_button.setEnabled(True)
 
     def stop_camera(self) -> None:
         if self.camera is not None:
             self.camera.stop()
+            self.camera.deleteLater()
             self.camera = None
+
+    # Signals from a camera that was replaced may still be queued; ignore them.
+
+    def show_live_frame(self, image: QImage) -> None:
+        if self.sender() is self.camera:
+            self.live.view.set_image(image)
+
+    def camera_failed(self, message: str) -> None:
+        if self.sender() is self.camera:
+            self.show_camera_error(message)
 
     def show_camera_error(self, message: str) -> None:
         self.stop_camera()
@@ -146,8 +158,6 @@ class MainWindow(QMainWindow):
         self.live.view.placeholder = message
         self.live.view.set_image(None)
         QMessageBox.warning(self, "Scanner problem", message)
-
-    # Scanning --------------------------------------------------------
 
     def space_pressed(self) -> None:
         if self.pages.currentWidget() is self.live:

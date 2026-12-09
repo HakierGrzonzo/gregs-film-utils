@@ -79,10 +79,10 @@ class Project:
     def add_scan(
         self, image: Image.Image, analysed: AnalysedScan | None = None
     ) -> Path:
+        if self.is_full():
+            raise ValueError(f"A reel can hold at most {MAX_SCANS} scans.")
         paths = self.scan_paths()
         number = int(paths[-1].stem) + 1 if paths else 1
-        if number > MAX_SCANS:  # callers should check is_full() first
-            raise ValueError(f"A reel can hold at most {MAX_SCANS} scans.")
         path = self.scans_dir / f"{number:04}.png"
         image.save(path)
         if analysed is not None:
