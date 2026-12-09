@@ -51,7 +51,8 @@ def analyse_scan(source: str | Path | Image.Image) -> AnalysedScan:
     crop_film(image)
 
     frame_tops = list(detect_frames(image))
-    logger.info(f"Consumed {source} with {len(frame_tops) * 2} frames")
+    name = source if isinstance(source, (str, Path)) else "captured image"
+    logger.info(f"Consumed {name} with {len(frame_tops) * 2} frames")
     return AnalysedScan(image, frame_tops, skew_angle or 0.0)
 
 
@@ -62,8 +63,10 @@ def frame_geometry(scans: Sequence[AnalysedScan]) -> FrameGeometry:
         frame_heights.extend(b - a for a, b in pairwise(scan.frame_tops))
         frame_widths.append(scan.size[0])
 
+    # A lone scan with <2 detected frames (e.g. a fresh capture being
+    # previewed) has no spacing to measure; fall back to the nominal pitch.
     height = median_low(frame_heights) if frame_heights else naive_height
-    width = median_low(frame_widths) // 2 if frame_widths else naive_height
+    width = median_low(frame_widths) // 2
     return FrameGeometry(width, height)
 
 
@@ -113,11 +116,10 @@ def encode_video(
     with tempfile.TemporaryDirectory(prefix="film_scanner") as tempdir:
         for index, frame in enumerate(frames):
             frame.save(f"{tempdir}/frame_{index:05}.bmp")
-            frame.close()
             if progress is not None:
                 progress(index + 1)
 
-        subprocess.run(
+        result = subprocess.run(
             [
                 "ffmpeg",
                 "-framerate",
@@ -141,9 +143,14 @@ def encode_video(
                 "10",
                 str(output_path),
             ],
-            check=True,
+            check=False,
             capture_output=True,
+            text=True,
         )
+        if result.returncode != 0:
+            logger.error(result.stderr)
+            last_line = (result.stderr.strip().splitlines() or [""])[-1]
+            raise RuntimeError(f"ffmpeg failed (exit {result.returncode}): {last_line}")
 
 
 class FrameExtractor:
