@@ -1,9 +1,12 @@
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
+from film_scanner.gui import workers
+from film_scanner.gui.start_dialog import recent_reels
 from film_scanner.project import Project
 from tests.conftest import wait_for
 
@@ -173,14 +176,16 @@ def test_picking_a_scanner_clears_no_scanner_message(qapp, tmp_path, monkeypatch
 
     monkeypatch.setattr(main_window, "list_devices", list)
     window = main_window.MainWindow(Project(tmp_path / "reel"))
-    assert "No scanner found" in window.live.view.placeholder
+    try:
+        assert "No scanner found" in window.live.view.placeholder
 
-    window.fake_camera = Path(__file__).parent / "data-not-needed"
-    monkeypatch.setattr(main_window, "FakeSource", lambda folder: StubSource())
-    window.device_box.addItem("fake", "fake")
-    window.device_chosen(0)
-    assert window.live.view.placeholder == "Waiting for the scanner…"
-    window.close()
+        window.fake_camera = Path("unused")
+        monkeypatch.setattr(main_window, "FakeSource", lambda folder: StubSource())
+        window.device_box.addItem("fake", "fake")
+        window.device_chosen(0)
+        assert window.live.view.placeholder == "Waiting for the scanner…"
+    finally:
+        window.close()
 
 
 class StubSource:
@@ -189,7 +194,10 @@ class StubSource:
     def read(self):
         import time
 
+        import numpy
+
         time.sleep(0.01)
+        return numpy.zeros((4, 4, 3), dtype=numpy.uint8)
 
     def advance(self):
         pass
@@ -206,7 +214,9 @@ def test_space_shortcut_does_not_auto_repeat(qapp, window):
 
 
 @pytest.mark.parametrize("make", ["file", "non_empty"])
-def test_command_line_rejects_bad_reel_folder(tmp_path, monkeypatch, make):
+def test_command_line_rejects_bad_reel_folder(
+    qapp, clean_settings, tmp_path, monkeypatch, make
+):
     from film_scanner.gui import app
 
     target = tmp_path / "target"
@@ -219,7 +229,86 @@ def test_command_line_rejects_bad_reel_folder(tmp_path, monkeypatch, make):
     with pytest.raises(SystemExit) as exit_info:
         app.main()
     assert exit_info.value.code == 2
-    assert not (target.parent / "target" / "scans").exists()
+    assert not (tmp_path / "target" / "scans").exists()
+    assert recent_reels() == []
+
+
+def test_unusable_folders_are_refused(tmp_path):
+    from film_scanner.gui.start_dialog import new_reel_problem
+
+    if os.geteuid() == 0:
+        pytest.skip("root can read and write anything")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o300)  # can't list it
+    try:
+        assert "Can't use" in new_reel_problem(locked)
+    finally:
+        locked.chmod(0o700)
+
+    read_only = tmp_path / "read-only"
+    read_only.mkdir()
+    read_only.chmod(0o500)
+    try:
+        assert "no permission to write" in new_reel_problem(read_only)
+        assert "no permission to write" in new_reel_problem(read_only / "new")
+    finally:
+        read_only.chmod(0o700)
+
+
+def test_stale_analysis_does_not_replace_newer_capture(qapp, window, monkeypatch):
+    import threading
+
+    first_may_finish = threading.Event()
+    real = window.analyse_capture
+    calls = []
+
+    def analyse(image):
+        calls.append(image)
+        if len(calls) == 1:
+            first_may_finish.wait(10)
+        return real(image)
+
+    monkeypatch.setattr(window, "analyse_capture", analyse)
+    wait_for(qapp, lambda: window.live.view._pixmap is not None)
+    window.capture()
+    window.retake()
+    wait_for(qapp, lambda: window.live.view._pixmap is not None)
+    capture_and_wait(qapp, window)
+    second = window.pending_preview
+    first_may_finish.set()
+    wait_for(qapp, lambda: not workers._running, 60000)
+    assert window.pending is calls[1]
+    assert window.pending_preview is second
+
+
+def test_failed_analysis_shows_message_and_blocks_keep(qapp, window, monkeypatch):
+    from film_scanner.gui import main_window
+
+    def broken(image):
+        raise ValueError("picture is all black")
+
+    monkeypatch.setattr(main_window, "analyse_scan", broken)
+    wait_for(qapp, lambda: window.live.view._pixmap is not None)
+    window.space_pressed()
+    wait_for(qapp, lambda: "all black" in window.review.status.text())
+    assert not window.review.keep_button.isEnabled()
+    window.space_pressed()
+    assert window.project.scan_paths() == []
+    window.retake()
+    assert window.pages.currentWidget() is window.live
+
+
+def test_scan_without_frames_cannot_be_kept(qapp, window):
+    from film_scanner.frame_extractor import AnalysedScan
+    from film_scanner.gui.review import render_preview
+    from film_scanner.image_with_mask import ImageWithMask
+    from film_scanner.preview import build_preview
+
+    empty = AnalysedScan(ImageWithMask(Image.new("RGB", (64, 48))), [], 0.0)
+    window.review.show_preview(render_preview(build_preview(empty)))
+    assert not window.review.keep_button.isEnabled()
+    assert window.review.warning.isVisibleTo(window.review)
 
 
 def keep_scans(qapp, window, count):

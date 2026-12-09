@@ -197,7 +197,8 @@ class MainWindow(QMainWindow):
         self.exporting = exporting
         self.live.capture_button.setEnabled(self.camera is not None and not exporting)
         if self.pending_preview is not None:
-            self.review.keep_button.setEnabled(not exporting)
+            found = len(self.pending_preview.preview.scan.frame_tops)
+            self.review.keep_button.setEnabled(found > 0 and not exporting)
 
     def capture(self) -> None:
         if (
@@ -242,7 +243,8 @@ class MainWindow(QMainWindow):
             return  # the user already chose "Take again"
         self.pending_preview = rendered
         self.review.show_preview(rendered)
-        self.review.keep_button.setEnabled(not self.exporting)
+        if self.exporting:
+            self.review.keep_button.setEnabled(False)
 
     def analysis_failed(self, image: Image.Image, message: str) -> None:
         if image is not self.pending:

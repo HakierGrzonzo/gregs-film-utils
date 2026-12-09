@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
@@ -35,6 +36,9 @@ def new_reel_problem(folder: Path) -> str | None:
             "Please pick an empty folder (you can create one in the folder "
             "picker) so the scans don't get mixed with other files."
         )
+    existing = folder if folder.exists() else folder.parent
+    if not os.access(existing, os.W_OK):
+        return f"Can't save scans in {existing}: no permission to write there."
     return None
 
 

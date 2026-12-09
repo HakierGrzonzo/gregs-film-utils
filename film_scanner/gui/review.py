@@ -121,7 +121,7 @@ class ClipPlayer(ImageView):
     def set_fps(self, fps: int) -> None:
         self.timer.setInterval(max(1, round(1000 / fps)))
 
-    def set_clip(self, clip: ClipFrames) -> None:
+    def set_clip(self, clip: ClipFrames, empty_text: str = "No frames found") -> None:
         self.clip = clip
         self.index = 0
         if clip.frames:
@@ -129,7 +129,7 @@ class ClipPlayer(ImageView):
             self.set_image(clip.frames[0])
             self.timer.start()
         else:
-            self.placeholder = "No frames found"
+            self.placeholder = empty_text
             self.set_image(None)
             self.timer.stop()
 
@@ -233,9 +233,8 @@ class ReviewPage(QWidget):
         self.stop()
         self.overlay.placeholder = message
         self.overlay.set_image(None)
-        self.side_a.set_clip(ClipFrames([], []))
-        self.side_b.set_clip(ClipFrames([], []))
-        self.side_a.placeholder = self.side_b.placeholder = ""
+        self.side_a.set_clip(ClipFrames([], []), empty_text="")
+        self.side_b.set_clip(ClipFrames([], []), empty_text="")
         self.status.setText(message)
         self.warning.hide()
         self.keep_button.setEnabled(False)
@@ -251,7 +250,9 @@ class ReviewPage(QWidget):
             self.warning.show()
         else:
             self.warning.hide()
-        self.keep_button.setEnabled(True)
+        # A scan with no frames adds nothing to the video and would leave
+        # the next scan with no join to check.
+        self.keep_button.setEnabled(found > 0)
 
     def stop(self) -> None:
         self.side_a.stop()

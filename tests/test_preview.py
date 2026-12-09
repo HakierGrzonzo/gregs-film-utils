@@ -1,6 +1,6 @@
 from PIL import Image
 
-from film_scanner.frame_extractor import AnalysedScan
+from film_scanner.frame_extractor import VIDEO_CROP_RIGHT, AnalysedScan
 from film_scanner.image_with_mask import ImageWithMask
 from film_scanner.preview import PREVIOUS_FRAMES, build_preview, check_scan
 
@@ -42,7 +42,5 @@ def test_warnings():
 
 
 def test_preview_frames_are_cropped_like_the_video():
-    from film_scanner.frame_extractor import VIDEO_CROP_RIGHT
-
     preview = build_preview(scan_with([0, 200, 400], 10))
     assert preview.side_a.frames[0].width == 200 - VIDEO_CROP_RIGHT
