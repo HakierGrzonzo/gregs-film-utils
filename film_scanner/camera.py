@@ -1,7 +1,7 @@
 """Camera access for the scanner: a V4L2 device via OpenCV, or a fake one.
 
 Frames are negated (the scanner sees a negative) and handed out as RGB
-numpy arrays, matching what ``scripts/take_picture.sh`` used to save.
+numpy arrays, the same as the old ffmpeg ``-vf negate`` capture.
 """
 
 import threading
@@ -43,6 +43,7 @@ class V4L2Source:
         self.name = device
         self.capture = cv2.VideoCapture(device, cv2.CAP_V4L2)
         if not self.capture.isOpened():
+            self.capture.release()
             raise CameraError(f"Could not open the scanner at {device}.")
         self.capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*"MJPG"))
         self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
@@ -59,7 +60,7 @@ class V4L2Source:
         ok, frame = self.capture.read()
         if not ok:
             return None
-        return cv2.cvtColor(255 - frame, cv2.COLOR_BGR2RGB)
+        return cv2.cvtColor(cv2.bitwise_not(frame), cv2.COLOR_BGR2RGB)
 
     def advance(self) -> None:
         pass
@@ -167,14 +168,23 @@ class CameraWorker(QThread):
         finally:
             self.source.close()
 
-    def capture(self) -> Image.Image | None:
-        """Full-resolution copy of the newest frame, as a PIL image."""
-        with self._lock:
-            frame = self._latest
-        if frame is None:
-            return None
+    def capture(self, timeout_ms: int = 2000) -> Image.Image | None:
+        """Full-resolution copy of the newest frame, as a PIL image.
+
+        Each frame is handed out at most once, so two quick captures never
+        return the same picture; the second waits for a fresh frame.
+        """
+        deadline = time.monotonic() + timeout_ms / 1000
+        while True:
+            with self._lock:
+                frame, self._latest = self._latest, None
+            if frame is not None:
+                break
+            if time.monotonic() > deadline or not self.isRunning():
+                return None
+            time.sleep(0.01)
         self.source.advance()
-        return Image.fromarray(frame.copy())
+        return Image.fromarray(frame)
 
     def stop(self) -> None:
         self._running = False

@@ -20,27 +20,32 @@ from film_scanner.image_with_mask import ImageWithMask
 RAW_SCANS = sorted((Path(__file__).parent.parent / "raw").glob("scan*.png"))
 
 
-def make_scan(
-    width: int, height: int, tops: list[int], image: Image.Image | None = None
-) -> AnalysedScan:
+def make_scan(image: Image.Image, tops: list[int]) -> AnalysedScan:
     # ImageWithMask rotates by 90 without expanding, so build it from a dummy
     # and swap in the image we want; these tests never read the mask.
     holder = ImageWithMask(Image.new("RGB", (8, 8), "white"))
-    holder.image = image or Image.new("RGB", (width, height), "white")
+    holder.image = image
     return AnalysedScan(holder, tops, 0.0)
 
 
+def white(width: int, height: int) -> Image.Image:
+    return Image.new("RGB", (width, height), "white")
+
+
 def test_geometry_uses_median_spacing_and_half_width():
-    scans = [make_scan(400, 1000, [0, 200, 400]), make_scan(420, 1000, [0, 210])]
+    scans = [
+        make_scan(white(400, 1000), [0, 200, 400]),
+        make_scan(white(420, 1000), [0, 210]),
+    ]
     assert frame_geometry(scans) == FrameGeometry(200, 200)
 
 
 def test_geometry_falls_back_to_nominal_height_for_single_frame():
-    assert frame_geometry([make_scan(400, 1000, [10])]).height == naive_height
+    assert frame_geometry([make_scan(white(400, 1000), [10])]).height == naive_height
 
 
 def test_side_a_is_right_half_in_order_and_side_b_is_left_half_reversed():
-    scan = make_scan(400, 1000, [0, 200, 400])
+    scan = make_scan(white(400, 1000), [0, 200, 400])
     geom = FrameGeometry(200, 200)
     assert side_a_boxes(scan, geom) == [
         (200, 0, 400, 200),
@@ -62,7 +67,7 @@ def labelled_scan(scan_no: int, tops: list[int]) -> AnalysedScan:
         for side, x in (("A", 200), ("B", 0)):
             image.paste(label(scan_no, side, i), (x, top, x + 200, top + 200))
             image.paste((0, 0, 0), (x, top, x + 20, top + 20))
-    return make_scan(400, 1000, tops, image)
+    return make_scan(image, tops)
 
 
 def label(scan_no: int, side: str, index: int) -> tuple[int, int, int]:
