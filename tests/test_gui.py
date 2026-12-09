@@ -220,3 +220,57 @@ def test_command_line_rejects_bad_reel_folder(tmp_path, monkeypatch, make):
         app.main()
     assert exit_info.value.code == 2
     assert not (target.parent / "target" / "scans").exists()
+
+
+def keep_scans(qapp, window, count):
+    wait_for(qapp, lambda: window.live.view._pixmap is not None)
+    for _ in range(count):
+        capture_and_wait(qapp, window)
+        window.keep()
+
+
+def test_panel_lists_scans_and_undo_asks_first(qapp, window, monkeypatch):
+    from film_scanner.gui import reel_panel
+
+    keep_scans(qapp, window, 2)
+    assert window.panel.scan_list.count() == 2
+
+    answers = [reel_panel.QMessageBox.StandardButton.No]
+    monkeypatch.setattr(reel_panel.QMessageBox, "question", lambda *a: answers[0])
+    window.panel.remove_last()
+    assert len(window.project.scan_paths()) == 2
+
+    answers[0] = reel_panel.QMessageBox.StandardButton.Yes
+    window.panel.remove_last()
+    assert len(window.project.scan_paths()) == 1
+    assert window.panel.scan_list.count() == 1
+    assert "1 scan so far" in window.live.hint.text()
+
+
+def test_viewing_saved_scan_has_no_keep(qapp, window):
+    keep_scans(qapp, window, 2)
+    window.view_scan(window.project.scan_paths()[1])
+    wait_for(qapp, lambda: window.review.side_a.clip.frames)
+    assert not window.review.keep_button.isVisible()
+    assert window.review.side_a.clip.from_previous[0]
+    window.space_pressed()  # nothing to keep: must not save anything
+    assert len(window.project.scan_paths()) == 2
+    window.retake()
+    assert window.pages.currentWidget() is window.live
+
+
+def test_framerate_is_saved_and_used_for_playback(qapp, window):
+    window.panel.fps.setValue(18)
+    assert Project(window.project.folder).settings.framerate == 18
+    assert window.review.side_a.timer.interval() == round(1000 / 18)
+
+
+def test_export_makes_video_and_locks_reel(qapp, window):
+    keep_scans(qapp, window, 2)
+    window.panel.export()
+    assert not window.live.capture_button.isEnabled()
+    assert not window.panel.remove_button.isEnabled()
+    wait_for(qapp, lambda: not window.panel.busy, 120000)
+    assert window.project.output_path.stat().st_size > 0
+    assert window.live.capture_button.isEnabled()
+    assert "film.mp4" in window.panel.stage.text()

@@ -222,6 +222,13 @@ class ReviewPage(QWidget):
         self.side_a.set_fps(fps)
         self.side_b.set_fps(fps)
 
+    def set_viewing(self, viewing: bool) -> None:
+        """Viewing a scan already in the reel: nothing to keep, just go back."""
+        self.keep_button.setVisible(not viewing)
+        self.retake_button.setText(
+            "Back to scanning  [Backspace]" if viewing else "Take again  [Backspace]"
+        )
+
     def show_busy(self, message: str = "Finding frames…") -> None:
         self.stop()
         self.overlay.placeholder = message

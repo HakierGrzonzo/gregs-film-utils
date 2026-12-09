@@ -24,6 +24,7 @@ from film_scanner.camera import (
     list_devices,
 )
 from film_scanner.frame_extractor import analyse_scan
+from film_scanner.gui.reel_panel import ReelPanel
 from film_scanner.gui.review import RenderedPreview, ReviewPage, render_preview
 from film_scanner.gui.widgets import ImageView, big_button, hint_label
 from film_scanner.gui.workers import run_task
@@ -68,6 +69,8 @@ class MainWindow(QMainWindow):
         # The capture being reviewed, and its analysis once it is ready.
         self.pending: Image.Image | None = None
         self.pending_preview: RenderedPreview | None = None
+        self.viewing: Path | None = None  # an accepted scan being looked at
+        self.exporting = False
 
         self.setWindowTitle(f"Film Scanner — {project.name}")
         self.resize(1280, 860)
@@ -94,10 +97,19 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.live)
         self.pages.addWidget(self.review)
 
+        self.panel = ReelPanel(project)
+        self.panel.scan_selected.connect(self.view_scan)
+        self.panel.scans_changed.connect(self.scans_changed)
+        self.panel.framerate_changed.connect(self.review.set_fps)
+        self.panel.busy_changed.connect(self.set_exporting)
+
+        left = QVBoxLayout()
+        left.addLayout(top)
+        left.addWidget(self.pages, 1)
         central = QWidget()
-        layout = QVBoxLayout(central)
-        layout.addLayout(top)
-        layout.addWidget(self.pages, 1)
+        layout = QHBoxLayout(central)
+        layout.addLayout(left, 1)
+        layout.addWidget(self.panel)
         self.setCentralWidget(central)
 
         space = QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.space_pressed)
@@ -177,11 +189,22 @@ class MainWindow(QMainWindow):
     def space_pressed(self) -> None:
         if self.pages.currentWidget() is self.live:
             self.capture()
-        elif self.review.keep_button.isEnabled():
+        elif self.review.keep_button.isVisible():
             self.keep()
 
+    def set_exporting(self, exporting: bool) -> None:
+        """The reel can't change while the video is being made."""
+        self.exporting = exporting
+        self.live.capture_button.setEnabled(self.camera is not None and not exporting)
+        if self.pending_preview is not None:
+            self.review.keep_button.setEnabled(not exporting)
+
     def capture(self) -> None:
-        if self.camera is None or not self.live.capture_button.isEnabled():
+        if (
+            self.camera is None
+            or self.exporting
+            or not self.live.capture_button.isEnabled()
+        ):
             return
         if self.project.is_full():
             QMessageBox.warning(
@@ -196,6 +219,8 @@ class MainWindow(QMainWindow):
             return
         self.pending = image
         self.pending_preview = None
+        self.viewing = None
+        self.review.set_viewing(False)
         self.review.show_busy()
         self.pages.setCurrentWidget(self.review)
         run_task(
@@ -217,6 +242,7 @@ class MainWindow(QMainWindow):
             return  # the user already chose "Take again"
         self.pending_preview = rendered
         self.review.show_preview(rendered)
+        self.review.keep_button.setEnabled(not self.exporting)
 
     def analysis_failed(self, image: Image.Image, message: str) -> None:
         if image is not self.pending:
@@ -224,14 +250,55 @@ class MainWindow(QMainWindow):
         self.review.show_busy(f"Couldn't find frames in this picture: {message}")
 
     def keep(self) -> None:
-        if self.pending is None or self.pending_preview is None:
+        if self.pending is None or self.pending_preview is None or self.exporting:
             return
         try:
             self.project.add_scan(self.pending, self.pending_preview.preview.scan)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Couldn't save the scan", str(error))
             return
+        self.panel.refresh()
         self.back_to_live()
+
+    def view_scan(self, path: Path) -> None:
+        """Show an accepted scan again, joined to the one before it."""
+        if self.pending is not None:
+            return  # finish reviewing the new capture first
+        paths = self.project.scan_paths()
+        if path not in paths:
+            return
+        self.viewing = path
+        self.review.set_viewing(True)
+        self.review.show_busy()
+        self.pages.setCurrentWidget(self.review)
+        index = paths.index(path)
+        previous = paths[index - 1] if index else None
+        run_task(
+            self.analyse_saved,
+            path,
+            previous,
+            on_done=lambda rendered: self.saved_analysis_done(path, rendered),
+            on_failed=lambda message: self.saved_analysis_failed(path, message),
+        )
+
+    def analyse_saved(self, path: Path, previous: Path | None) -> RenderedPreview:
+        """Runs on a worker thread."""
+        scan = self.project.analysed(path)
+        before = self.project.analysed(previous) if previous else None
+        return render_preview(build_preview(scan, before))
+
+    def saved_analysis_done(self, path: Path, rendered: RenderedPreview) -> None:
+        if path == self.viewing:
+            self.review.show_preview(rendered)
+
+    def saved_analysis_failed(self, path: Path, message: str) -> None:
+        if path == self.viewing:
+            self.review.show_busy(f"Couldn't find frames in this picture: {message}")
+
+    def scans_changed(self) -> None:
+        if self.viewing is not None and not self.viewing.exists():
+            self.back_to_live()
+        self.live.set_scan_count(len(self.project.scan_paths()))
 
     def retake(self) -> None:
         if self.pages.currentWidget() is self.review:
@@ -240,6 +307,7 @@ class MainWindow(QMainWindow):
     def back_to_live(self) -> None:
         self.pending = None
         self.pending_preview = None
+        self.viewing = None
         self.review.stop()
         self.live.set_scan_count(len(self.project.scan_paths()))
         self.pages.setCurrentWidget(self.live)
