@@ -42,6 +42,9 @@ poetry run pytest
 poetry run ruff check && poetry run ruff format --check
 ```
 
+`raw/` is not in git: put your own `scan*.png` captures there for the fake
+camera. The tests that need real scans are skipped without them.
+
 ## Command line
 
 ```sh

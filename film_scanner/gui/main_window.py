@@ -70,7 +70,6 @@ class MainWindow(QMainWindow):
         self.pending: Image.Image | None = None
         self.pending_preview: RenderedPreview | None = None
         self.viewing: Path | None = None  # an accepted scan being looked at
-        self.exporting = False
 
         self.setWindowTitle(f"Film Scanner — {project.name}")
         self.resize(1280, 860)
@@ -193,9 +192,12 @@ class MainWindow(QMainWindow):
         else:
             self.keep()
 
+    @property
+    def exporting(self) -> bool:
+        return self.panel.busy
+
     def set_exporting(self, exporting: bool) -> None:
         """The reel can't change while the video is being made."""
-        self.exporting = exporting
         self.live.capture_button.setEnabled(self.camera is not None and not exporting)
         self.review.keep_button.setEnabled(self.can_keep())
 

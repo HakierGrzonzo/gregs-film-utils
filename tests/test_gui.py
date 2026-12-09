@@ -376,7 +376,7 @@ def test_export_makes_video_and_locks_reel(qapp, window):
 
 def test_undo_is_locked_while_a_capture_is_reviewed(qapp, window):
     keep_scans(qapp, window, 1)
-    window.capture()
+    capture_and_wait(qapp, window)
     assert not window.panel.remove_button.isEnabled()
     window.panel.remove_last()
     assert len(window.project.scan_paths()) == 1
@@ -447,12 +447,26 @@ def test_space_still_captures_after_using_the_panel(qapp, window):
 
     wait_for(qapp, lambda: window.live.view._pixmap is not None)
     window.activateWindow()
-    QTest.mouseClick(window.panel.export_button, Qt.MouseButton.LeftButton)
-    wait_for(qapp, lambda: not window.panel.busy, 60000)  # no scans: disabled
+    QTest.mouseClick(window.panel.scan_list.viewport(), Qt.MouseButton.LeftButton)
+    QTest.mouseClick(window.live.capture_button, Qt.MouseButton.LeftButton)
+    window.retake()
     window.panel.fps.setFocus()
     window.panel.fps.editingFinished.emit()
     assert not window.panel.fps.hasFocus()
-    assert window.focusWidget() is not window.panel.fps
+
+    QTest.keyClick(window, Qt.Key.Key_Space)
+    assert window.pages.currentWidget() is window.review
+    wait_for(qapp, lambda: window.review.keep_button.isEnabled(), 60000)
+    QTest.keyClick(window, Qt.Key.Key_Space)
+    assert len(window.project.scan_paths()) == 1
+
+
+def test_repicking_scanner_during_export_keeps_capture_off(qapp, window):
+    window.panel.set_busy(True)
+    window.device_chosen(window.device_box.currentIndex())
+    assert not window.live.capture_button.isEnabled()
+    window.panel.set_busy(False)
+    assert window.live.capture_button.isEnabled()
 
 
 def test_folder_name_is_shown_literally(qapp, tmp_path, monkeypatch):
