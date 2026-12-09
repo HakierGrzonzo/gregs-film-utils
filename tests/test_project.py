@@ -77,6 +77,37 @@ def test_settings_write_leaves_no_temp_file(tmp_path: Path):
     assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["project.json"]
 
 
+def test_full_reel_refuses_more_scans(tmp_path: Path):
+    project = Project(tmp_path)
+    assert not project.is_full()
+    blank().save(project.scans_dir / "9999.png")
+    assert project.is_full()
+    with pytest.raises(ValueError):
+        project.add_scan(blank())
+    assert not (project.scans_dir / "10000.png").exists()
+
+
+def test_export_progress_stages(tmp_path: Path, monkeypatch):
+    project = Project(tmp_path)
+    project.add_scan(blank(), analysed="scan")
+    monkeypatch.setattr(project_module, "movie_frame_count", lambda scans: 2)
+    monkeypatch.setattr(project_module, "frame_geometry", lambda scans: None)
+    monkeypatch.setattr(
+        project_module, "iter_movie_frames", lambda scans, geom: iter("ab")
+    )
+    monkeypatch.setattr(
+        project_module, "encode_video", lambda frames, *args: list(frames)
+    )
+    calls = []
+    project.export(lambda *args: calls.append(args))
+    assert calls == [
+        ("Finding frames", 0, 1),
+        ("Writing frames", 0, 2),
+        ("Writing frames", 1, 2),
+        ("Encoding video", 0, 0),
+    ]
+
+
 RAW_SCANS = sorted((Path(__file__).parent.parent / "raw").glob("scan*.png"))
 
 

@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy
 import pytest
 from PIL import Image
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import Qt
 
 from film_scanner import camera
 from film_scanner.camera import CameraError, CameraWorker, FakeSource, to_qimage
@@ -51,11 +51,6 @@ class StubSource:
         self.closed = True
 
 
-@pytest.fixture
-def qapp():
-    return QCoreApplication.instance() or QCoreApplication([])
-
-
 def test_worker_hands_out_each_frame_once(qapp):
     frame = numpy.full((2, 2, 3), 7, dtype=numpy.uint8)
     source = StubSource([frame])
@@ -80,22 +75,32 @@ def test_worker_reports_dead_camera(qapp):
     assert messages and "stopped sending" in messages[0]
 
 
-def test_capture_waits_for_next_frame(qapp):
-    class SlowSource(StubSource):
-        def read(self):
-            time.sleep(0.05)
-            return super().read()
+def test_quick_captures_neither_repeat_nor_skip(qapp):
+    class StripSource(StubSource):
+        """Like FakeSource: shows the strip position, advanced by capture."""
 
-    frames = [numpy.full((2, 2, 3), v, dtype=numpy.uint8) for v in (1, 2, 3)]
-    source = SlowSource(frames)
+        def __init__(self):
+            super().__init__([])
+
+        def read(self):
+            time.sleep(0.03)
+            return numpy.full((2, 2, 3), self.advanced, dtype=numpy.uint8)
+
+    source = StripSource()
     worker = CameraWorker(source)
     worker.start()
     try:
-        values = [worker.capture().getpixel((0, 0))[0] for _ in range(2)]
+        positions = [worker.capture().getpixel((0, 0))[0] for _ in range(3)]
     finally:
         worker.stop()
-    assert values[0] < values[1]
-    assert source.advanced >= 1
+    assert positions == [0, 1, 2]
+
+
+def test_capture_without_running_worker_returns_at_once(qapp):
+    worker = CameraWorker(StubSource([]))
+    started = time.monotonic()
+    assert worker.capture(timeout_ms=5000) is None
+    assert time.monotonic() - started < 1
 
 
 def test_failed_open_releases_device(monkeypatch):

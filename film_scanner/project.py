@@ -72,12 +72,16 @@ class Project:
     def scan_paths(self) -> list[Path]:
         return sorted(self.scans_dir.glob("[0-9][0-9][0-9][0-9].png"))
 
+    def is_full(self) -> bool:
+        paths = self.scan_paths()
+        return bool(paths) and int(paths[-1].stem) >= MAX_SCANS
+
     def add_scan(
         self, image: Image.Image, analysed: AnalysedScan | None = None
     ) -> Path:
         paths = self.scan_paths()
         number = int(paths[-1].stem) + 1 if paths else 1
-        if number > MAX_SCANS:
+        if number > MAX_SCANS:  # callers should check is_full() first
             raise ValueError(f"A reel can hold at most {MAX_SCANS} scans.")
         path = self.scans_dir / f"{number:04}.png"
         image.save(path)
@@ -131,16 +135,12 @@ class Project:
         total = movie_frame_count(scans)
         geom = frame_geometry(scans)
 
-        def frame_written(done: int) -> None:
-            if done < total:
+        def frames():
+            for done, frame in enumerate(iter_movie_frames(scans, geom)):
                 report("Writing frames", done, total)
-            else:  # ffmpeg runs next and gives no progress: total 0 = busy
-                report("Encoding video", 0, 0)
+                yield frame
+            # ffmpeg runs once the frames are written and gives no progress.
+            report("Encoding video", 0, 0)
 
-        encode_video(
-            iter_movie_frames(scans, geom),
-            self.settings.framerate,
-            self.output_path,
-            frame_written,
-        )
+        encode_video(frames(), self.settings.framerate, self.output_path)
         return self.output_path

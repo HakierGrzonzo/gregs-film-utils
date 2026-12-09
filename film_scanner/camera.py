@@ -191,7 +191,11 @@ class CameraWorker(QThread):
         """
         with self._cond:
             self._cond.wait_for(
-                lambda: self._latest is not None or not self._running,
+                lambda: (
+                    self._latest is not None
+                    or not self._running
+                    or not self.isRunning()
+                ),
                 timeout_ms / 1000,
             )
             frame, self._latest = self._latest, None
