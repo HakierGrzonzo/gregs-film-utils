@@ -58,6 +58,9 @@ def big_button(text: str, primary: bool = False) -> QPushButton:
         font.setWeight(QFont.Weight.Bold)
     button.setFont(font)
     button.setMinimumHeight(56)
+    # Space and Backspace are window shortcuts; a focused button would
+    # swallow them.
+    button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     button.setMinimumWidth(200)
     if primary:
         button.setDefault(True)

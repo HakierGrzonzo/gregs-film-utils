@@ -250,9 +250,6 @@ class ReviewPage(QWidget):
             self.warning.show()
         else:
             self.warning.hide()
-        # A scan with no frames adds nothing to the video and would leave
-        # the next scan with no join to check.
-        self.keep_button.setEnabled(found > 0)
 
     def stop(self) -> None:
         self.side_a.stop()

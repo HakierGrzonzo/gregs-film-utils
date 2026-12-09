@@ -1,5 +1,6 @@
 """Side panel: the scans in this reel, undo, framerate and making the video."""
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
@@ -32,6 +33,7 @@ class ReelPanel(QWidget):
         super().__init__(parent)
         self.project = project
         self.busy = False
+        self.reviewing = False  # a new capture is waiting for Keep/Take again
         self.setFixedWidth(280)
 
         self.title = QLabel()
@@ -48,6 +50,8 @@ class ReelPanel(QWidget):
         self.fps.setSuffix(" frames/s")
         self.fps.setToolTip("Regular 8mm film was usually shot at 16 or 18")
         self.fps.valueChanged.connect(self.fps_edited)
+        # Give Space/Backspace back to the window once a number is entered.
+        self.fps.editingFinished.connect(self.fps.clearFocus)
         speed = QFormLayout()
         speed.addRow("Speed:", self.fps)
 
@@ -58,9 +62,11 @@ class ReelPanel(QWidget):
         self.stage.setWordWrap(True)
         self.progress = QProgressBar()
         self.progress.hide()
-        self.show_button = QPushButton("Show the video")
+        self.show_button = QPushButton("Open reel folder")
         self.show_button.clicked.connect(self.show_video)
-        self.show_button.hide()
+
+        for button in (self.remove_button, self.show_button):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space is a shortcut
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.title)
@@ -77,7 +83,8 @@ class ReelPanel(QWidget):
 
     def refresh(self) -> None:
         paths = self.project.scan_paths()
-        self.title.setText(f"<h3>{self.project.name}</h3>{len(paths)} scans")
+        name = html.escape(self.project.name)
+        self.title.setText(f"<h3>{name}</h3>{len(paths)} scans")
         self.scan_list.clear()
         for number, path in enumerate(paths, start=1):
             item = QListWidgetItem(f"Scan {number}")
@@ -85,14 +92,14 @@ class ReelPanel(QWidget):
             self.scan_list.addItem(item)
         self.scan_list.scrollToBottom()
         self.update_enabled()
-        if self.project.output_path.exists() and not self.busy:
-            self.show_button.show()
 
     def update_enabled(self) -> None:
         has_scans = self.scan_list.count() > 0
-        self.remove_button.setEnabled(has_scans and not self.busy)
+        self.remove_button.setEnabled(
+            has_scans and not self.busy and not self.reviewing
+        )
         self.export_button.setEnabled(has_scans and not self.busy)
-        self.scan_list.setEnabled(not self.busy)
+        self.scan_list.setEnabled(not self.busy and not self.reviewing)
         self.fps.setEnabled(not self.busy)
 
     def item_clicked(self, item: QListWidgetItem) -> None:
@@ -100,7 +107,7 @@ class ReelPanel(QWidget):
 
     def remove_last(self) -> None:
         paths = self.project.scan_paths()
-        if not paths:
+        if not paths or self.busy or self.reviewing:
             return
         answer = QMessageBox.question(
             self,
@@ -120,6 +127,10 @@ class ReelPanel(QWidget):
         self.project.save_settings()
         self.framerate_changed.emit(value)
 
+    def set_reviewing(self, reviewing: bool) -> None:
+        self.reviewing = reviewing
+        self.update_enabled()
+
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
         self.update_enabled()
@@ -127,7 +138,6 @@ class ReelPanel(QWidget):
 
     def export(self) -> None:
         self.set_busy(True)
-        self.show_button.hide()
         self.progress.show()
         self.progress.setRange(0, 0)
         self.stage.setText("Starting…")
@@ -147,7 +157,6 @@ class ReelPanel(QWidget):
         self.set_busy(False)
         self.progress.hide()
         self.stage.setText(f"Video saved as {output.name}")
-        self.show_button.show()
 
     def export_failed(self, message: str) -> None:
         self.set_busy(False)

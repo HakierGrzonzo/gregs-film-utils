@@ -94,6 +94,7 @@ def test_new_reel_problem(tmp_path):
     from film_scanner.gui.start_dialog import new_reel_problem
 
     assert new_reel_problem(tmp_path / "not-yet") is None
+    assert new_reel_problem(tmp_path / "not" / "yet" / "either") is None
     assert new_reel_problem(tmp_path) is None
     (tmp_path / "holiday.jpg").write_text("x")
     assert "empty folder" in new_reel_problem(tmp_path)
@@ -299,16 +300,24 @@ def test_failed_analysis_shows_message_and_blocks_keep(qapp, window, monkeypatch
     assert window.pages.currentWidget() is window.live
 
 
-def test_scan_without_frames_cannot_be_kept(qapp, window):
+def test_scan_without_frames_cannot_be_kept(qapp, window, monkeypatch):
     from film_scanner.frame_extractor import AnalysedScan
-    from film_scanner.gui.review import render_preview
+    from film_scanner.gui import main_window
     from film_scanner.image_with_mask import ImageWithMask
-    from film_scanner.preview import build_preview
 
-    empty = AnalysedScan(ImageWithMask(Image.new("RGB", (64, 48))), [], 0.0)
-    window.review.show_preview(render_preview(build_preview(empty)))
+    monkeypatch.setattr(
+        main_window,
+        "analyse_scan",
+        lambda image: AnalysedScan(ImageWithMask(Image.new("RGB", (64, 48))), [], 0),
+    )
+    wait_for(qapp, lambda: window.live.view._pixmap is not None)
+    window.space_pressed()
+    wait_for(qapp, lambda: window.pending_preview is not None)
     assert not window.review.keep_button.isEnabled()
     assert window.review.warning.isVisibleTo(window.review)
+    window.space_pressed()
+    window.keep()
+    assert window.project.scan_paths() == []
 
 
 def keep_scans(qapp, window, count):
@@ -363,3 +372,91 @@ def test_export_makes_video_and_locks_reel(qapp, window):
     assert window.project.output_path.stat().st_size > 0
     assert window.live.capture_button.isEnabled()
     assert "film.mp4" in window.panel.stage.text()
+
+
+def test_undo_is_locked_while_a_capture_is_reviewed(qapp, window):
+    keep_scans(qapp, window, 1)
+    window.capture()
+    assert not window.panel.remove_button.isEnabled()
+    window.panel.remove_last()
+    assert len(window.project.scan_paths()) == 1
+    window.view_scan(window.project.scan_paths()[0])  # ignored meanwhile
+    assert window.viewing is None
+    window.retake()
+    assert window.panel.remove_button.isEnabled()
+
+
+def test_removing_the_viewed_scan_returns_to_live(qapp, window, monkeypatch):
+    from film_scanner.gui import reel_panel
+
+    monkeypatch.setattr(
+        reel_panel.QMessageBox,
+        "question",
+        lambda *a: reel_panel.QMessageBox.StandardButton.Yes,
+    )
+    keep_scans(qapp, window, 2)
+    window.view_scan(window.project.scan_paths()[1])
+    window.panel.remove_last()
+    assert window.pages.currentWidget() is window.live
+    assert window.viewing is None
+
+
+def test_keep_and_close_are_blocked_during_export(qapp, window, monkeypatch):
+    from film_scanner.gui import main_window
+
+    keep_scans(qapp, window, 1)
+    capture_and_wait(qapp, window)
+    window.panel.set_busy(True)  # as if an export were running
+    assert not window.review.keep_button.isEnabled()
+    window.keep()
+    assert len(window.project.scan_paths()) == 1
+
+    told = []
+    monkeypatch.setattr(
+        main_window.QMessageBox, "information", lambda *a: told.append(1)
+    )
+    window.close()
+    assert told and window.isVisible()
+    window.panel.set_busy(False)
+    assert window.review.keep_button.isEnabled()
+
+
+def test_failed_export_unlocks_reel(qapp, window, monkeypatch):
+    from film_scanner.gui import reel_panel
+
+    errors = []
+    monkeypatch.setattr(
+        reel_panel.QMessageBox, "critical", lambda *a: errors.append(a[2])
+    )
+    keep_scans(qapp, window, 1)
+
+    def broken(progress):
+        raise RuntimeError("ffmpeg failed (exit 1): no space left")
+
+    monkeypatch.setattr(window.project, "export", broken)
+    window.panel.export()
+    wait_for(qapp, lambda: not window.panel.busy)
+    assert errors == ["ffmpeg failed (exit 1): no space left"]
+    assert window.panel.progress.isHidden()
+    assert window.live.capture_button.isEnabled()
+
+
+def test_space_still_captures_after_using_the_panel(qapp, window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    wait_for(qapp, lambda: window.live.view._pixmap is not None)
+    window.activateWindow()
+    QTest.mouseClick(window.panel.export_button, Qt.MouseButton.LeftButton)
+    wait_for(qapp, lambda: not window.panel.busy, 60000)  # no scans: disabled
+    window.panel.fps.setFocus()
+    window.panel.fps.editingFinished.emit()
+    assert not window.panel.fps.hasFocus()
+    assert window.focusWidget() is not window.panel.fps
+
+
+def test_folder_name_is_shown_literally(qapp, tmp_path, monkeypatch):
+    from film_scanner.gui.reel_panel import ReelPanel
+
+    panel = ReelPanel(Project(tmp_path / "Tom & <Jerry>"))
+    assert "Tom &amp; &lt;Jerry&gt;" in panel.title.text()

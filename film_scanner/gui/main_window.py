@@ -112,6 +112,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.panel)
         self.setCentralWidget(central)
 
+        refresh.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space is a shortcut
         space = QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.space_pressed)
         space.setAutoRepeat(False)  # holding Space must not take several scans
         back = QShortcut(QKeySequence(Qt.Key.Key_Backspace), self, self.retake)
@@ -161,7 +162,7 @@ class MainWindow(QMainWindow):
         self.camera.frame_ready.connect(self.show_live_frame)
         self.camera.failed.connect(self.camera_failed)
         self.camera.start()
-        self.live.capture_button.setEnabled(True)
+        self.live.capture_button.setEnabled(not self.exporting)
 
     def stop_camera(self) -> None:
         if self.camera is not None:
@@ -189,16 +190,24 @@ class MainWindow(QMainWindow):
     def space_pressed(self) -> None:
         if self.pages.currentWidget() is self.live:
             self.capture()
-        elif self.review.keep_button.isVisible():
+        else:
             self.keep()
 
     def set_exporting(self, exporting: bool) -> None:
         """The reel can't change while the video is being made."""
         self.exporting = exporting
         self.live.capture_button.setEnabled(self.camera is not None and not exporting)
-        if self.pending_preview is not None:
-            found = len(self.pending_preview.preview.scan.frame_tops)
-            self.review.keep_button.setEnabled(found > 0 and not exporting)
+        self.review.keep_button.setEnabled(self.can_keep())
+
+    def can_keep(self) -> bool:
+        # A scan with no frames adds nothing, and the next scan's join
+        # check needs frames to compare against.
+        return (
+            self.pending is not None
+            and self.pending_preview is not None
+            and bool(self.pending_preview.preview.scan.frame_tops)
+            and not self.exporting
+        )
 
     def capture(self) -> None:
         if (
@@ -221,6 +230,8 @@ class MainWindow(QMainWindow):
         self.pending = image
         self.pending_preview = None
         self.viewing = None
+        # The preview joins to the current last scan, so it must stay put.
+        self.panel.set_reviewing(True)
         self.review.set_viewing(False)
         self.review.show_busy()
         self.pages.setCurrentWidget(self.review)
@@ -243,8 +254,7 @@ class MainWindow(QMainWindow):
             return  # the user already chose "Take again"
         self.pending_preview = rendered
         self.review.show_preview(rendered)
-        if self.exporting:
-            self.review.keep_button.setEnabled(False)
+        self.review.keep_button.setEnabled(self.can_keep())
 
     def analysis_failed(self, image: Image.Image, message: str) -> None:
         if image is not self.pending:
@@ -252,7 +262,7 @@ class MainWindow(QMainWindow):
         self.review.show_busy(f"Couldn't find frames in this picture: {message}")
 
     def keep(self) -> None:
-        if self.pending is None or self.pending_preview is None or self.exporting:
+        if not self.can_keep():
             return
         try:
             self.project.add_scan(self.pending, self.pending_preview.preview.scan)
@@ -310,10 +320,19 @@ class MainWindow(QMainWindow):
         self.pending = None
         self.pending_preview = None
         self.viewing = None
+        self.panel.set_reviewing(False)
         self.review.stop()
         self.live.set_scan_count(len(self.project.scan_paths()))
         self.pages.setCurrentWidget(self.live)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.exporting:
+            QMessageBox.information(
+                self,
+                "Video not finished",
+                "The video is still being made. Please wait until it is done.",
+            )
+            event.ignore()
+            return
         self.stop_camera()
         super().closeEvent(event)
