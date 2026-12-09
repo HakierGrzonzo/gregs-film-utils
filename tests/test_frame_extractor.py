@@ -21,8 +21,8 @@ RAW_SCANS = sorted((Path(__file__).parent.parent / "raw").glob("scan*.png"))
 
 
 def make_scan(image: Image.Image, tops: list[int]) -> AnalysedScan:
-    # ImageWithMask rotates by 90 without expanding, so build it from a dummy
-    # and swap in the image we want; these tests never read the mask.
+    # ImageWithMask turns its input a quarter, so build it from a dummy and
+    # swap in the image we want; these tests never read the mask.
     holder = ImageWithMask(Image.new("RGB", (8, 8), "white"))
     holder.image = image
     return AnalysedScan(holder, tops, 0.0)
@@ -122,6 +122,5 @@ def test_encode_video_reports_ffmpeg_error(monkeypatch, tmp_path: Path):
 @pytest.mark.skipif(not RAW_SCANS, reason="no raw scans available")
 def test_real_scan_finds_frames():
     scan = analyse_scan(RAW_SCANS[0])
-    # The scans hold 8 whole frames per side; rotating without expanding
-    # the canvas used to cut the ends off and leave only 5.
+    # The scans hold 8 whole frames per side.
     assert len(scan.frame_tops) >= 7
