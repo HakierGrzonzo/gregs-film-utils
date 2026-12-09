@@ -100,7 +100,7 @@ class MainWindow(QMainWindow):
         self.panel.scan_selected.connect(self.view_scan)
         self.panel.scans_changed.connect(self.scans_changed)
         self.panel.framerate_changed.connect(self.review.set_fps)
-        self.panel.busy_changed.connect(self.set_exporting)
+        self.panel.busy_changed.connect(self.update_controls)
 
         left = QVBoxLayout()
         left.addLayout(top)
@@ -161,7 +161,7 @@ class MainWindow(QMainWindow):
         self.camera.frame_ready.connect(self.show_live_frame)
         self.camera.failed.connect(self.camera_failed)
         self.camera.start()
-        self.live.capture_button.setEnabled(not self.exporting)
+        self.update_controls()
 
     def stop_camera(self) -> None:
         if self.camera is not None:
@@ -196,9 +196,11 @@ class MainWindow(QMainWindow):
     def exporting(self) -> bool:
         return self.panel.busy
 
-    def set_exporting(self, exporting: bool) -> None:
+    def update_controls(self, *_) -> None:
         """The reel can't change while the video is being made."""
-        self.live.capture_button.setEnabled(self.camera is not None and not exporting)
+        self.live.capture_button.setEnabled(
+            self.camera is not None and not self.exporting
+        )
         self.review.keep_button.setEnabled(self.can_keep())
 
     def can_keep(self) -> bool:

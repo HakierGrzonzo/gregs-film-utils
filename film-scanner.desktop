@@ -8,4 +8,4 @@ Icon=camera-video
 Terminal=false
 Categories=Graphics;Scanning;
 Keywords=film;8mm;scanner;
-StartupWMClass=film-scanner-gui
+StartupWMClass=Film Scanner

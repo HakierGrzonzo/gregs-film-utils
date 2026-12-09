@@ -454,6 +454,7 @@ def test_space_still_captures_after_using_the_panel(qapp, window):
     window.panel.fps.editingFinished.emit()
     assert not window.panel.fps.hasFocus()
 
+    assert window.focusWidget() is not window.live.capture_button
     QTest.keyClick(window, Qt.Key.Key_Space)
     assert window.pages.currentWidget() is window.review
     wait_for(qapp, lambda: window.review.keep_button.isEnabled(), 60000)
