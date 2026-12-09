@@ -20,6 +20,7 @@ dependencies = [
 
 [project.scripts]
 film-scanner = "film_scanner:main"
+film-scanner-gui = "film_scanner.gui.app:main"
 
 
 [build-system]
