@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -22,7 +23,11 @@ from film_scanner.camera import (
     V4L2Source,
     list_devices,
 )
+from film_scanner.frame_extractor import analyse_scan
+from film_scanner.gui.review import RenderedPreview, ReviewPage, render_preview
 from film_scanner.gui.widgets import ImageView, big_button, hint_label
+from film_scanner.gui.workers import run_task
+from film_scanner.preview import build_preview
 from film_scanner.project import Project
 
 
@@ -60,6 +65,9 @@ class MainWindow(QMainWindow):
         self.project = project
         self.fake_camera = fake_camera
         self.camera: CameraWorker | None = None
+        # The capture being reviewed, and its analysis once it is ready.
+        self.pending: Image.Image | None = None
+        self.pending_preview: RenderedPreview | None = None
 
         self.setWindowTitle(f"Film Scanner — {project.name}")
         self.resize(1280, 860)
@@ -78,8 +86,13 @@ class MainWindow(QMainWindow):
 
         self.live = LivePage()
         self.live.capture_button.clicked.connect(self.capture)
+        self.review = ReviewPage()
+        self.review.set_fps(project.settings.framerate)
+        self.review.keep_button.clicked.connect(self.keep)
+        self.review.retake_button.clicked.connect(self.retake)
         self.pages = QStackedWidget()
         self.pages.addWidget(self.live)
+        self.pages.addWidget(self.review)
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -89,6 +102,8 @@ class MainWindow(QMainWindow):
 
         space = QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.space_pressed)
         space.setAutoRepeat(False)  # holding Space must not take several scans
+        back = QShortcut(QKeySequence(Qt.Key.Key_Backspace), self, self.retake)
+        back.setAutoRepeat(False)
 
         self.live.set_scan_count(len(project.scan_paths()))
         self.refresh_devices()
@@ -162,6 +177,8 @@ class MainWindow(QMainWindow):
     def space_pressed(self) -> None:
         if self.pages.currentWidget() is self.live:
             self.capture()
+        elif self.review.keep_button.isEnabled():
+            self.keep()
 
     def capture(self) -> None:
         if self.camera is None or not self.live.capture_button.isEnabled():
@@ -177,12 +194,55 @@ class MainWindow(QMainWindow):
                 self, "Scanner problem", "Couldn't get a picture from the scanner."
             )
             return
+        self.pending = image
+        self.pending_preview = None
+        self.review.show_busy()
+        self.pages.setCurrentWidget(self.review)
+        run_task(
+            self.analyse_capture,
+            image,
+            on_done=lambda rendered: self.analysis_done(image, rendered),
+            on_failed=lambda message: self.analysis_failed(image, message),
+        )
+
+    def analyse_capture(self, image: Image.Image) -> RenderedPreview:
+        """Runs on a worker thread."""
+        scan = analyse_scan(image)
+        paths = self.project.scan_paths()
+        previous = self.project.analysed(paths[-1]) if paths else None
+        return render_preview(build_preview(scan, previous))
+
+    def analysis_done(self, image: Image.Image, rendered: RenderedPreview) -> None:
+        if image is not self.pending:
+            return  # the user already chose "Take again"
+        self.pending_preview = rendered
+        self.review.show_preview(rendered)
+
+    def analysis_failed(self, image: Image.Image, message: str) -> None:
+        if image is not self.pending:
+            return
+        self.review.show_busy(f"Couldn't find frames in this picture: {message}")
+
+    def keep(self) -> None:
+        if self.pending is None or self.pending_preview is None:
+            return
         try:
-            self.project.add_scan(image)
+            self.project.add_scan(self.pending, self.pending_preview.preview.scan)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Couldn't save the scan", str(error))
             return
+        self.back_to_live()
+
+    def retake(self) -> None:
+        if self.pages.currentWidget() is self.review:
+            self.back_to_live()
+
+    def back_to_live(self) -> None:
+        self.pending = None
+        self.pending_preview = None
+        self.review.stop()
         self.live.set_scan_count(len(self.project.scan_paths()))
+        self.pages.setCurrentWidget(self.live)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.stop_camera()

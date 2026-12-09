@@ -16,6 +16,10 @@ from film_scanner.image_with_mask import ImageWithMask
 
 logger = getLogger(__name__)
 
+# The video drops this many pixels off the right of every frame (the
+# sprocket-hole edge).
+VIDEO_CROP_RIGHT = 160
+
 
 @dataclass
 class AnalysedScan:
@@ -129,7 +133,7 @@ def encode_video(
                 "-i",
                 f"{tempdir}/*.bmp",
                 "-vf",
-                "crop=in_w-160:x=0,scale=1280:-2",
+                f"crop=in_w-{VIDEO_CROP_RIGHT}:x=0,scale=1280:-2",
                 "-pix_fmt",
                 "yuv420p",
                 "-profile:v",

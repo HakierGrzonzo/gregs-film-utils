@@ -32,11 +32,39 @@ def window(qapp, tmp_path: Path, fake_scans: Path):
     window.close()
 
 
-def test_live_view_shows_camera_and_capture_saves_scan(qapp, window):
+def capture_and_wait(qapp, window):
+    window.capture()
+    assert window.pages.currentWidget() is window.review
+    wait_for(qapp, lambda: window.review.keep_button.isEnabled(), 60000)
+
+
+def test_capture_is_reviewed_then_kept(qapp, window):
+    wait_for(qapp, lambda: window.live.view._pixmap is not None)
+    capture_and_wait(qapp, window)
+    assert window.project.scan_paths() == []  # nothing saved before "Keep"
+    assert window.review.side_a.clip.frames
+    assert not any(window.review.side_a.clip.from_previous)
+
+    window.keep()
+    assert [p.name for p in window.project.scan_paths()] == ["0001.png"]
+    assert window.pages.currentWidget() is window.live
+    assert "1 scan so far" in window.live.hint.text()
+
+    capture_and_wait(qapp, window)
+    clip = window.review.side_a.clip
+    assert clip.from_previous[0] and not clip.from_previous[-1]
+    clip = window.review.side_b.clip
+    assert not clip.from_previous[0] and clip.from_previous[-1]
+
+
+def test_retake_discards_capture(qapp, window):
     wait_for(qapp, lambda: window.live.view._pixmap is not None)
     window.capture()
-    assert [p.name for p in window.project.scan_paths()] == ["0001.png"]
-    assert "1 scan so far" in window.live.hint.text()
+    window.retake()  # before the analysis has even finished
+    assert window.pages.currentWidget() is window.live
+    qapp.processEvents()
+    window.keep()
+    assert window.project.scan_paths() == []
 
 
 def test_start_dialog_rejects_non_reel_folder(
