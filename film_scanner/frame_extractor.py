@@ -57,6 +57,8 @@ def analyse_scan(source: str | Path | Image.Image) -> AnalysedScan:
 
 
 def frame_geometry(scans: Sequence[AnalysedScan]) -> FrameGeometry:
+    if not scans:
+        raise ValueError("No scans to measure frames from")
     frame_heights = []
     frame_widths = []
     for scan in scans:

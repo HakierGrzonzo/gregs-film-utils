@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from film_scanner.frame_extractor import (
     AnalysedScan,
     FrameGeometry,
     analyse_scan,
+    encode_video,
     frame_geometry,
     iter_movie_frames,
     side_a_boxes,
@@ -15,13 +17,17 @@ from film_scanner.frame_extractor import (
 )
 from film_scanner.image_with_mask import ImageWithMask
 
-RAW = Path(__file__).parent.parent / "raw"
+RAW_SCANS = sorted((Path(__file__).parent.parent / "raw").glob("scan*.png"))
 
 
-def make_scan(width: int, height: int, tops: list[int]) -> AnalysedScan:
-    image = ImageWithMask(Image.new("RGB", (8, 8), "white"))
-    image.image = Image.new("RGB", (width, height), "white")
-    return AnalysedScan(image, tops, 0.0)
+def make_scan(
+    width: int, height: int, tops: list[int], image: Image.Image | None = None
+) -> AnalysedScan:
+    # ImageWithMask rotates by 90 without expanding, so build it from a dummy
+    # and swap in the image we want; these tests never read the mask.
+    holder = ImageWithMask(Image.new("RGB", (8, 8), "white"))
+    holder.image = image or Image.new("RGB", (width, height), "white")
+    return AnalysedScan(holder, tops, 0.0)
 
 
 def test_geometry_uses_median_spacing_and_half_width():
@@ -48,16 +54,61 @@ def test_side_a_is_right_half_in_order_and_side_b_is_left_half_reversed():
     ]
 
 
+def labelled_scan(scan_no: int, tops: list[int]) -> AnalysedScan:
+    """Each frame is filled with a unique grey level and has a black marker
+    in its top-left corner, so play order and side-B rotation are visible."""
+    image = Image.new("RGB", (400, 1000))
+    for i, top in enumerate(tops):
+        for side, x in (("A", 200), ("B", 0)):
+            image.paste(label(scan_no, side, i), (x, top, x + 200, top + 200))
+            image.paste((0, 0, 0), (x, top, x + 20, top + 20))
+    return make_scan(400, 1000, tops, image)
+
+
+def label(scan_no: int, side: str, index: int) -> tuple[int, int, int]:
+    value = 40 + scan_no * 60 + index * 10 + (5 if side == "B" else 0)
+    return (value, value, value)
+
+
 def test_movie_plays_a_forwards_then_b_backwards():
-    first = make_scan(400, 1000, [0, 200])
-    second = make_scan(400, 1000, [0, 200, 400])
+    first = labelled_scan(0, [0, 200])
+    second = labelled_scan(1, [0, 200, 400])
     frames = list(iter_movie_frames([first, second], FrameGeometry(200, 200)))
-    assert len(frames) == 10
-    assert all(frame.size == (200, 200) for frame in frames)
+
+    expected = [
+        label(0, "A", 0),
+        label(0, "A", 1),
+        label(1, "A", 0),
+        label(1, "A", 1),
+        label(1, "A", 2),
+        label(1, "B", 2),
+        label(1, "B", 1),
+        label(1, "B", 0),
+        label(0, "B", 1),
+        label(0, "B", 0),
+    ]
+    assert [frame.getpixel((100, 100)) for frame in frames] == expected
+    # Side A keeps its orientation, side B is turned upside down.
+    assert frames[0].getpixel((5, 5)) == (0, 0, 0)
+    assert frames[-1].getpixel((194, 194)) == (0, 0, 0)
 
 
-@pytest.mark.skipif(not RAW.exists(), reason="no raw scans available")
+def test_geometry_needs_scans():
+    with pytest.raises(ValueError):
+        frame_geometry([])
+
+
+def test_encode_video_reports_ffmpeg_error(monkeypatch, tmp_path: Path):
+    def fake_run(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, "", "noise\nUnknown encoder\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    frames = [Image.new("RGB", (4, 4))]
+    with pytest.raises(RuntimeError, match="exit 1.*Unknown encoder"):
+        encode_video(frames, 12, tmp_path / "out.mp4")
+
+
+@pytest.mark.skipif(not RAW_SCANS, reason="no raw scans available")
 def test_real_scan_finds_frames():
-    path = min(RAW.glob("scan*.png"))
-    scan = analyse_scan(path)
+    scan = analyse_scan(RAW_SCANS[0])
     assert len(scan.frame_tops) >= 3
