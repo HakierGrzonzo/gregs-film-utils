@@ -1,0 +1,117 @@
+"""A reel being scanned: a folder holding the accepted scans and settings.
+
+Layout::
+
+    <folder>/project.json      settings (framerate, device, output name)
+    <folder>/scans/0001.png    accepted scans, in strip order
+    <folder>/removed/          scans taken back with "undo" (never deleted)
+    <folder>/<output>          the exported video
+"""
+
+import json
+import shutil
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from PIL import Image
+
+from film_scanner.frame_extractor import (
+    AnalysedScan,
+    analyse_scan,
+    encode_video,
+    frame_geometry,
+    iter_movie_frames,
+    movie_frame_count,
+)
+
+SETTINGS_FILE = "project.json"
+
+
+@dataclass
+class Settings:
+    framerate: int = 12
+    device: str | None = None
+    output: str = "film.mp4"
+
+
+class Project:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.scans_dir = folder / "scans"
+        self.removed_dir = folder / "removed"
+        self.scans_dir.mkdir(parents=True, exist_ok=True)
+        self.settings = self._load_settings()
+        self._analysed: dict[Path, AnalysedScan] = {}
+
+    @property
+    def name(self) -> str:
+        return self.folder.name
+
+    @property
+    def output_path(self) -> Path:
+        return self.folder / self.settings.output
+
+    def _load_settings(self) -> Settings:
+        path = self.folder / SETTINGS_FILE
+        if not path.exists():
+            return Settings()
+        known = Settings.__dataclass_fields__
+        data = json.loads(path.read_text())
+        return Settings(**{k: v for k, v in data.items() if k in known})
+
+    def save_settings(self) -> None:
+        path = self.folder / SETTINGS_FILE
+        path.write_text(json.dumps(asdict(self.settings), indent=2))
+
+    def scan_paths(self) -> list[Path]:
+        return sorted(self.scans_dir.glob("[0-9][0-9][0-9][0-9].png"))
+
+    def add_scan(self, image: Image.Image, analysed: AnalysedScan | None = None):
+        paths = self.scan_paths()
+        number = int(paths[-1].stem) + 1 if paths else 1
+        path = self.scans_dir / f"{number:04}.png"
+        image.save(path)
+        if analysed is not None:
+            self._analysed[path] = analysed
+        return path
+
+    def remove_last(self) -> Path | None:
+        """Move the newest scan out of the reel. Returns where it went."""
+        paths = self.scan_paths()
+        if not paths:
+            return None
+        last = paths[-1]
+        self._analysed.pop(last, None)
+        self.removed_dir.mkdir(exist_ok=True)
+        target = self.removed_dir / last.name
+        suffix = 1
+        while target.exists():
+            target = self.removed_dir / f"{last.stem}-{suffix}.png"
+            suffix += 1
+        shutil.move(last, target)
+        return target
+
+    def analysed(self, path: Path) -> AnalysedScan:
+        """Analysis of a saved scan, cached (it takes about a second)."""
+        if path not in self._analysed:
+            self._analysed[path] = analyse_scan(path)
+        return self._analysed[path]
+
+    def analysed_scans(self) -> list[AnalysedScan]:
+        return [self.analysed(path) for path in self.scan_paths()]
+
+    def export(self, progress: Callable[[int, int], None] | None = None) -> Path:
+        """Write the video; progress(done, total) is called per frame."""
+        scans = self.analysed_scans()
+        if not scans:
+            raise ValueError("There are no scans to make a video from yet.")
+        total = movie_frame_count(scans)
+        geom = frame_geometry(scans)
+        encode_video(
+            iter_movie_frames(scans, geom),
+            self.settings.framerate,
+            self.output_path,
+            None if progress is None else lambda done: progress(done, total),
+        )
+        return self.output_path
