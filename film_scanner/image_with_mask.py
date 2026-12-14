@@ -1,10 +1,16 @@
+from pathlib import Path
+
 import numpy
 from PIL import Image
 
 
 class ImageWithMask:
-    def __init__(self, path: str) -> None:
-        self.image = Image.open(path).rotate(90)
+    def __init__(self, source: str | Path | Image.Image) -> None:
+        if isinstance(source, Image.Image):
+            image = source
+        else:
+            image = Image.open(source)
+        self.image = image.rotate(90, expand=True)
         self.trim_mask = self.image.convert("L").point(lambda p: 255 if p > 5 else 0)
         self.data = numpy.asarray(self.trim_mask)
 

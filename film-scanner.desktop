@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Film Scanner
+GenericName=8mm Film Scanner
+Comment=Scan 2x8mm film strips and turn them into a video
+Exec=film-scanner-gui
+Icon=camera-video
+Terminal=false
+Categories=Graphics;Scanning;
+Keywords=film;8mm;scanner;
+StartupWMClass=Film Scanner
